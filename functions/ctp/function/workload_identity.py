@@ -21,7 +21,7 @@ controller deployment is rolled to pick up the new token projection.
 
 from crossplane.function import resource
 
-from .prelude import parse_blob_location, stamp
+from .prelude import parse_blob_location
 
 
 def add_workload_identity_resources(rsp, id_val, location, provider_config,
@@ -58,7 +58,6 @@ def add_workload_identity_resources(rsp, id_val, location, provider_config,
             }
         }
     }
-    stamp(identity, config, azure_tags=True)
     resource.update(rsp.desired.resources["backup-identity"], identity)
 
     # Federated credential binds the AKS OIDC issuer to the
@@ -95,7 +94,6 @@ def add_workload_identity_resources(rsp, id_val, location, provider_config,
         }
     }
     # FederatedIdentityCredential does not accept Azure tags.
-    stamp(federated, config)
     resource.update(rsp.desired.resources["backup-federation"], federated)
 
     # RoleAssignment — grant Storage Blob Data Contributor on the storage
@@ -132,7 +130,6 @@ def add_workload_identity_resources(rsp, id_val, location, provider_config,
             }
         }
         # RoleAssignment does not accept Azure tags.
-        stamp(role_assignment, config)
         resource.update(rsp.desired.resources["backup-role"], role_assignment)
 
     # Patch the UXP ServiceAccount with the Workload Identity client-id
@@ -175,7 +172,6 @@ def add_workload_identity_resources(rsp, id_val, location, provider_config,
             }
         }
     }
-    stamp(sa_patch, config)
     resource.update(rsp.desired.resources["backup-sa"], sa_patch)
 
     # Rolling restart of the controller deployment to pick up the new SA
@@ -223,7 +219,6 @@ def add_workload_identity_resources(rsp, id_val, location, provider_config,
             }
         }
     }
-    stamp(controller_restart, config)
     resource.update(rsp.desired.resources["controller-restart"], controller_restart)
 
     if install_from:
@@ -272,5 +267,4 @@ def add_workload_identity_resources(rsp, id_val, location, provider_config,
                     }
                 }
             }
-            stamp(restore, config)
             resource.update(rsp.desired.resources["backup-restore"], restore)

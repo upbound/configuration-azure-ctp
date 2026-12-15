@@ -10,8 +10,6 @@ own Azure MRs) can select them.
 
 from crossplane.function import resource
 
-from .prelude import stamp
-
 
 def add_network_resources(rsp, id_val, location, provider_config, mgmt_policies,
                           network_param, config):
@@ -37,5 +35,4 @@ def add_network_resources(rsp, id_val, location, provider_config, mgmt_policies,
         }
     }
     # XR; no forProvider.tags — the underlying composition handles Azure tags.
-    stamp(network, config)
     resource.update(rsp.desired.resources["network"], network)

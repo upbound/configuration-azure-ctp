@@ -22,7 +22,6 @@ def update_status(rsp, id_val, params, uxp_version, uxp_deployed, backup,
     status = {
         "controlplane": {
             "created": creation_time,
-            "lastReconcileDate": config["last_reconcile_date"],
             "uxp": {
                 "version": uxp_version,
                 "ready": uxp_deployed

@@ -24,8 +24,6 @@ nsName + glueAddresses + delegationRecord) for the FleetGslb aggregator to consu
 
 from crossplane.function import resource
 
-from .prelude import stamp
-
 
 def add_k8gb_resources(rsp, id_val, k8gb_param, geo_tag, ext_geo_tags,
                        k8gb_deployed, location, provider_config, public_ip_id,
@@ -103,7 +101,6 @@ def add_k8gb_resources(rsp, id_val, k8gb_param, geo_tag, ext_geo_tags,
             }
         }
     }
-    stamp(public_ip_mr, config)
     resource.update(rsp.desired.resources["k8gb-ip"], public_ip_mr)
 
     # Network Contributor on the Public IP's resource group so the AKS
@@ -139,7 +136,6 @@ def add_k8gb_resources(rsp, id_val, k8gb_param, geo_tag, ext_geo_tags,
                 }
             }
         }
-        stamp(role_assignment, config)
         resource.update(rsp.desired.resources["k8gb-ip-role"], role_assignment)
 
     # Bind the reserved IP to the CoreDNS LoadBalancer Service unconditionally
@@ -192,7 +188,6 @@ def add_k8gb_resources(rsp, id_val, k8gb_param, geo_tag, ext_geo_tags,
             }
         }
     }
-    stamp(release, config)
     resource.update(rsp.desired.resources["k8gb-release"], release)
 
     # Observe-only Object on the child CoreDNS Service to read its LB endpoint.
@@ -224,5 +219,4 @@ def add_k8gb_resources(rsp, id_val, k8gb_param, geo_tag, ext_geo_tags,
             }
         }
     }
-    stamp(coredns_observe, config)
     resource.update(rsp.desired.resources["k8gb-coredns-observe"], coredns_observe)

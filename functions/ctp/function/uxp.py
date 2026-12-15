@@ -2,8 +2,6 @@
 
 from crossplane.function import resource
 
-from .prelude import stamp
-
 
 def add_uxp_release(rsp, id_val, uxp_version, uxp_deployed, mgr_args, config):
     annotations = {
@@ -59,5 +57,4 @@ def add_uxp_release(rsp, id_val, uxp_version, uxp_deployed, mgr_args, config):
         }
     }
 
-    stamp(release, config)
     resource.update(rsp.desired.resources["uxp-release"], release)

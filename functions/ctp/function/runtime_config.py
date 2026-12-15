@@ -6,8 +6,6 @@ Cloud-agnostic — identical to the AWS sibling.
 
 from crossplane.function import resource
 
-from .prelude import stamp
-
 
 def add_runtime_config(rsp, id_val, vpa, knative, vpa_ready, knative_ready, config):
     capabilities = []
@@ -50,5 +48,4 @@ def add_runtime_config(rsp, id_val, vpa, knative, vpa_ready, knative_ready, conf
             }
         }
     }
-    stamp(runtime_config, config)
     resource.update(rsp.desired.resources["upbound-runtime-config"], runtime_config)

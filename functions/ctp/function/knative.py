@@ -11,8 +11,6 @@ Cloud-agnostic — identical to the AWS sibling.
 
 from crossplane.function import resource
 
-from .prelude import stamp
-
 
 def add_knative_resources(rsp, id_val, knative_op_ready,
                          knative_deps_ready, knative_serving_ready,
@@ -74,7 +72,6 @@ def add_knative_resources(rsp, id_val, knative_op_ready,
             }
         }
     }
-    stamp(operator_release, config)
     resource.update(rsp.desired.resources["knative-operator-release"], operator_release)
 
     if knative_deps_ready:
@@ -107,7 +104,6 @@ def add_knative_resources(rsp, id_val, knative_op_ready,
                 }
             }
         }
-        stamp(serving_ns, config)
         resource.update(rsp.desired.resources["knative-serving-ns"], serving_ns)
 
         serving_cr = {
@@ -145,5 +141,4 @@ def add_knative_resources(rsp, id_val, knative_op_ready,
                 }
             }
         }
-        stamp(serving_cr, config)
         resource.update(rsp.desired.resources["knative-serving-cr"], serving_cr)

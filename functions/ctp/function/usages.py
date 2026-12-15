@@ -15,8 +15,6 @@ enabled.
 
 from crossplane.function import resource
 
-from .prelude import stamp
-
 
 def _emit_aks_usage(rsp, id_val, cr_name, by_api_version, by_kind, by_name,
                     reason, config):
@@ -52,7 +50,6 @@ def _emit_aks_usage(rsp, id_val, cr_name, by_api_version, by_kind, by_name,
             "replayDeletion": True
         }
     }
-    stamp(usage, config)
     resource.update(rsp.desired.resources[cr_name], usage)
 
 
@@ -120,8 +117,6 @@ def add_usage_resources(rsp, id_val, config, k8gb_enabled=False,
         }
     }
 
-    for usage in (usage_release_aks, usage_aks_network):
-        stamp(usage, config)
     resource.update(rsp.desired.resources["usage-release-aks"], usage_release_aks)
     resource.update(rsp.desired.resources["usage-aks-network"], usage_aks_network)
 
@@ -185,7 +180,6 @@ def add_usage_resources(rsp, id_val, config, k8gb_enabled=False,
                 "replayDeletion": True
             }
         }
-        stamp(usage_ip, config)
         resource.update(rsp.desired.resources["usage-k8gb-ip-release"], usage_ip)
 
         # The AKS cloud provider also LISTs Public IPs on the delete path
@@ -217,7 +211,6 @@ def add_usage_resources(rsp, id_val, config, k8gb_enabled=False,
                     "replayDeletion": True
                 }
             }
-            stamp(usage_ip_role, config)
             resource.update(rsp.desired.resources["usage-k8gb-ip-role-release"], usage_ip_role)
 
     if argocd_enabled:

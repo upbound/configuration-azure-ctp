@@ -18,8 +18,6 @@ Cloud-agnostic — identical to the AWS sibling.
 
 from crossplane.function import resource
 
-from .prelude import stamp
-
 
 def _child_object(id_val, cr_name, manifest, config):
     return {
@@ -87,7 +85,6 @@ def add_argocd_resources(rsp, id_val, argocd_param, argocd_deployed,
             }
         }
     }
-    stamp(release, config)
     resource.update(rsp.desired.resources["argocd-release"], release)
 
     # UI Gateway (Envoy Gateway). TLS terminates at the Gateway; the HTTPRoute
@@ -116,7 +113,6 @@ def add_argocd_resources(rsp, id_val, argocd_param, argocd_deployed,
                 ]
             }
         }, config)
-        stamp(gateway, config)
         resource.update(rsp.desired.resources["argocd-gateway"], gateway)
 
         httproute = _child_object(id_val, "argocd-httproute", {
@@ -134,7 +130,6 @@ def add_argocd_resources(rsp, id_val, argocd_param, argocd_deployed,
                 ]
             }
         }, config)
-        stamp(httproute, config)
         resource.update(rsp.desired.resources["argocd-httproute"], httproute)
 
     # Self-signed issuer + Certificate for the UI (a real global-hostname cert
@@ -147,7 +142,6 @@ def add_argocd_resources(rsp, id_val, argocd_param, argocd_deployed,
             "metadata": {"name": "argocd-selfsigned"},
             "spec": {"selfSigned": {}}
         }, config)
-        stamp(issuer, config)
         resource.update(rsp.desired.resources["argocd-issuer"], issuer)
 
         certificate = _child_object(id_val, "argocd-cert", {
@@ -163,7 +157,6 @@ def add_argocd_resources(rsp, id_val, argocd_param, argocd_deployed,
                 }
             }
         }, config)
-        stamp(certificate, config)
         resource.update(rsp.desired.resources["argocd-cert"], certificate)
 
     # Root app-of-apps. Needs the Application CRD, so wait for the release.
@@ -190,5 +183,4 @@ def add_argocd_resources(rsp, id_val, argocd_param, argocd_deployed,
                 }
             }
         }, config)
-        stamp(application, config)
         resource.update(rsp.desired.resources["argocd-app"], application)
