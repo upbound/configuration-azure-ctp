@@ -28,7 +28,6 @@ observe-only resource composed here is the k8gb CoreDNS Service Object (to read
 its LoadBalancer endpoint for the status contract).
 """
 
-from datetime import datetime, timezone
 
 import grpc
 from crossplane.function import logging, request, resource, response
@@ -88,11 +87,7 @@ _MODE_POLICIES = {
 
 def compose(req: fnv1.RunFunctionRequest, rsp: fnv1.RunFunctionResponse):
     """Main composition function entry point."""
-    config = {
-        "last_reconcile_date": datetime.now(timezone.utc).strftime(
-            "%A %Y-%m-%d %H:%M:%S UTC"
-        ),
-    }
+    config = {}
 
     xr = resource.struct_to_dict(req.observed.composite.resource)
     params = xr.get("spec", {}).get("parameters", {})

@@ -20,8 +20,6 @@ the AKS XR's `nodes.instanceType` here.
 
 from crossplane.function import resource
 
-from .prelude import stamp
-
 
 def add_aks_resources(rsp, id_val, location, provider_config, version, nodes,
                      mgmt_policies, config):
@@ -55,5 +53,4 @@ def add_aks_resources(rsp, id_val, location, provider_config, version, nodes,
             }
         }
     }
-    stamp(aks, config)
     resource.update(rsp.desired.resources["aks"], aks)

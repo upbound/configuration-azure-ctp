@@ -19,8 +19,6 @@ Azure analog notes:
 
 from crossplane.function import resource
 
-from .prelude import stamp
-
 
 def add_backup_resources(rsp, id_val, location, bucket_region, provider_config,
                         storage_account, container_name,
@@ -68,7 +66,6 @@ def add_backup_resources(rsp, id_val, location, bucket_region, provider_config,
             }
         }
     }
-    stamp(storage_acct, config, azure_tags=True)
     resource.update(rsp.desired.resources["backup-storage-account"], storage_acct)
 
     container = {
@@ -97,7 +94,6 @@ def add_backup_resources(rsp, id_val, location, bucket_region, provider_config,
         }
     }
     # Container does not accept Azure tags.
-    stamp(container, config)
     resource.update(rsp.desired.resources["backup-container"], container)
 
     # BackupConfig — the thanos objstore library requires config.endpoint;
@@ -161,7 +157,6 @@ def add_backup_resources(rsp, id_val, location, bucket_region, provider_config,
             }
         }
     }
-    stamp(backup_config, config)
     resource.update(rsp.desired.resources["backup-config"], backup_config)
 
     # RBAC: the UXP Helm chart's default ClusterRole for
@@ -202,7 +197,6 @@ def add_backup_resources(rsp, id_val, location, bucket_region, provider_config,
             }
         }
     }
-    stamp(backup_rbac, config)
     resource.update(rsp.desired.resources["backup-rbac"], backup_rbac)
 
     backup_rbac_binding = {
@@ -243,7 +237,6 @@ def add_backup_resources(rsp, id_val, location, bucket_region, provider_config,
             }
         }
     }
-    stamp(backup_rbac_binding, config)
     resource.update(rsp.desired.resources["backup-rbac-binding"], backup_rbac_binding)
 
     if backup.get("schedule"):
@@ -279,5 +272,4 @@ def add_backup_resources(rsp, id_val, location, bucket_region, provider_config,
                 }
             }
         }
-        stamp(backup_schedule, config)
         resource.update(rsp.desired.resources["backup-schedule"], backup_schedule)

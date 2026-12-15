@@ -6,8 +6,6 @@ Cloud-agnostic — identical to the AWS sibling.
 
 from crossplane.function import resource
 
-from .prelude import stamp
-
 
 def add_license_resources(rsp, id_val, license_param, config):
     secret_ref = license_param.get("secretRef", {})
@@ -58,7 +56,6 @@ def add_license_resources(rsp, id_val, license_param, config):
             }
         }
     }
-    stamp(license_secret, config)
     resource.update(rsp.desired.resources["uxp-license-secret"], license_secret)
 
     license_cr = {
@@ -95,5 +92,4 @@ def add_license_resources(rsp, id_val, license_param, config):
             }
         }
     }
-    stamp(license_cr, config)
     resource.update(rsp.desired.resources["uxp-license"], license_cr)

@@ -12,25 +12,6 @@ import re
 from typing import Dict, List, Optional
 
 
-def stamp(resource_dict: dict, config: Dict, azure_tags: bool = False) -> None:
-    """Stamp a resource with the current reconciliation timestamp.
-
-    Every resource carries `last-reconcile-date` as a metadata annotation so
-    an operator can see when this composition function last touched it.
-    Azure managed resources that accept native tags (ResourceGroup,
-    VirtualNetwork, KubernetesCluster, StorageAccount, UserAssignedIdentity)
-    also get the timestamp in `spec.forProvider.tags`.
-    """
-    meta = resource_dict.setdefault("metadata", {})
-    ann = meta.setdefault("annotations", {})
-    ann["last-reconcile-date"] = config["last_reconcile_date"]
-
-    if azure_tags:
-        fp = resource_dict.setdefault("spec", {}).setdefault("forProvider", {})
-        tags = fp.setdefault("tags", {})
-        tags["last-reconcile-date"] = config["last_reconcile_date"]
-
-
 def check_license_conflict(xr: Dict, license_param: Optional[Dict],
                            all_ctps: List[Dict]) -> str:
     """Return namespace/name of the other ControlPlane that owns the license
