@@ -14,9 +14,12 @@ nsName + glueAddresses + delegationRecord) for the FleetGslb aggregator to consu
 - CoreDNS is exposed by a plain `type: LoadBalancer` Service; AKS provisions an
   Azure Standard LB that supports UDP natively, so no LB-controller add-on is
   needed (unlike AWS EKS). A pinned Standard PublicIP MR keeps the NS glue
-  stable across LB recreates; the Release is emitted unconditionally with the
-  azure-pip-name annotation, and the Azure cloud provider attaches the named
-  Public IP once it is allocated and the RoleAssignment has propagated.
+  stable across LB recreates. The Release (with the azure-pip-name annotation)
+  is emitted only once the RoleAssignment that lets the cluster attach the
+  Public IP is Ready: a CoreDNS Service created before it makes the Azure cloud
+  provider fail and back off for minutes, CoreDNS crash-loops until k8gb sees
+  the LB IP, and the Helm wait times out. rollbackLimit retries a failed
+  install anyway (provider-helm leaves a failed release alone without it).
   The observe Object below reads the resulting LB endpoint back.
 - The Helm release name is pinned to `k8gb` (external-name) so its CoreDNS
   Service is `k8gb-coredns` in namespace `k8gb`, the name k8gb expects.
@@ -27,7 +30,7 @@ from crossplane.function import resource
 
 def add_k8gb_resources(rsp, id_val, k8gb_param, geo_tag, ext_geo_tags,
                        k8gb_deployed, location, provider_config, public_ip_id,
-                       cluster_principal_id, config):
+                       cluster_principal_id, config, release_allowed=True):
     dns_zone = k8gb_param.get("dnsZone", "")
     parent_zone = k8gb_param.get("parentZone", "")
 
@@ -182,13 +185,17 @@ def add_k8gb_resources(rsp, id_val, k8gb_param, geo_tag, ext_geo_tags,
                 "waitTimeout": "8m",
                 "values": values
             },
+            # A failed install (e.g. the wait timed out) is uninstalled and
+            # retried instead of staying failed.
+            "rollbackLimit": 3,
             "providerConfigRef": {
                 "name": id_val,
                 "kind": "ProviderConfig"
             }
         }
     }
-    resource.update(rsp.desired.resources["k8gb-release"], release)
+    if release_allowed:
+        resource.update(rsp.desired.resources["k8gb-release"], release)
 
     # Observe-only Object on the child CoreDNS Service to read its LB endpoint.
     coredns_observe = {
