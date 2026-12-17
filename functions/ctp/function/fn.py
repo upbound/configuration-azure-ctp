@@ -256,7 +256,8 @@ def compose(req: fnv1.RunFunctionRequest, rsp: fnv1.RunFunctionResponse):
     # Every composed managed resource (Helm Release, provider-kubernetes Object,
     # and Azure MRs all carry spec.forProvider) inherits mgmt_policies, so
     # Provision/ObserveOnly never delete the provisioned control plane on
-    # teardown. Resources with an explicit policy (backup storage, k8gb CoreDNS
+    # teardown. Resources with an explicit policy (backup storage unless
+    # backup.retainOnDelete is "no", k8gb CoreDNS
     # observe, knative operator) and composed XRs / Usage guards (no forProvider)
     # are left untouched.
     for _name in list(rsp.desired.resources.keys()):

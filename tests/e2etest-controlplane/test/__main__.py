@@ -84,6 +84,8 @@ test = e2etest.E2ETest(
                         "backup": {
                             "enabled": "yes",
                             "location": "e2etestcpbackup/uxp-backups",
+                            # Test control plane: delete the backup storage with it.
+                            "retainOnDelete": "no",
                         },
                         "k8gb": {
                             "enabled": "yes",

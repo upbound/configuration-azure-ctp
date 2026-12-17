@@ -121,8 +121,18 @@ spec:
                         description: >-
                           Azure Blob container reference for backup storage in the form
                           "<storage-account-name>/<container-name>". The storage account and
-                          container are created if missing and never deleted by Crossplane.
+                          container are created if missing and, unless retainOnDelete is "no",
+                          never deleted by Crossplane.
                         pattern: '^[a-z0-9]+/[a-z0-9-]+$'
+                      retainOnDelete:
+                        type: string
+                        description: >-
+                          Keep the backup storage account and container (and the backups in
+                          them) when this ControlPlane is deleted ("yes", default). "no"
+                          deletes them with the ControlPlane, following managementMode; use it
+                          for test or throwaway control planes.
+                        default: "yes"
+                        enum: ["yes", "no"]
                       bucketRegion:
                         type: string
                         description: >-
