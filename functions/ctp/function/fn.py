@@ -61,6 +61,7 @@ from .prelude import (
     is_knative_serving_ready,
     is_license_applied,
     is_release_deployed,
+    is_resource_ready,
     parse_blob_location,
 )
 from .runtime_config import add_runtime_config
@@ -208,7 +209,10 @@ def compose(req: fnv1.RunFunctionRequest, rsp: fnv1.RunFunctionResponse):
     if k8gb_enabled:
         add_k8gb_resources(rsp, id_val, k8gb, k8gb_geo_tag, k8gb_ext_geo_tags,
                            k8gb_deployed, location, provider_config,
-                           k8gb_public_ip_id, k8gb_cluster_principal_id, config)
+                           k8gb_public_ip_id, k8gb_cluster_principal_id, config,
+                           # Once emitted, keep it (dropping it would delete it).
+                           release_allowed=(is_resource_ready(observed_resources, "k8gb-ip-role")
+                                            or "k8gb-release" in observed_resources))
 
     if argocd_enabled:
         add_argocd_resources(rsp, id_val, argocd, argocd_deployed,

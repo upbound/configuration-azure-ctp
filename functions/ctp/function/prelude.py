@@ -130,6 +130,16 @@ def is_release_deployed(observed: Dict, name: str) -> bool:
     return state == "deployed"
 
 
+def is_resource_ready(observed: Dict, name: str) -> bool:
+    """True when the observed composed resource reports Ready=True."""
+    obs = observed.get(name)
+    if not obs:
+        return False
+    res = obs.resource if hasattr(obs, "resource") else obs
+    return any(c.get("type") == "Ready" and c.get("status") == "True"
+               for c in res.get("status", {}).get("conditions", []))
+
+
 def is_knative_serving_ready(observed: Dict) -> bool:
     """True when the KnativeServing CR reports Ready=True in its embedded
     manifest status (provider-kubernetes Object)."""
