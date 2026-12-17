@@ -30,4 +30,6 @@ are self-explanatory from their name.
 | `namespaced-k8gb` | The Helm install target and in-cluster target namespace are the fixed child-cluster namespace, not the XR namespace. |
 | `namespaced-argocd` | The Helm install target is the fixed child-cluster namespace, not the XR namespace. |
 | `namespaced-vpa` | The Helm install target is the fixed child-cluster namespace, not the XR namespace. |
-| `with-k8gb-ip-pending` | No PublicIP observed -> `k8gb_public_ip` is empty -> glue must not be populated. |
+| `with-k8gb-ip-pending` | Node RG known, PublicIP not allocated yet; the IP is created in the node RG -> `k8gb_public_ip` is empty -> glue must not be populated. |
+| `with-k8gb-node-rg-pending` | The AKS XR has not reported its node RG: no PublicIP and no Release yet (absence is not asserted; the test only pins the always-on pieces). |
+| `k8gb-upgrade-keeps-release-until-node-rg` | Upgrade from the `<id>-rg` IP: an existing Release is kept with its current LB annotations until the node RG is known, so k8gb is not uninstalled. |

@@ -49,11 +49,11 @@ from .prelude import (
     derive_k8gb_ext_geo_tags,
     derive_k8gb_geo_tag,
     extract_k8gb_public_ip,
-    extract_k8gb_public_ip_id,
     extract_oidc_info,
     get_cluster_name,
-    get_cluster_principal_id,
     get_installed_license,
+    get_k8gb_lb_annotations,
+    get_node_resource_group,
     get_nodepool_actual_vm_size,
     get_storage_account_id,
     get_workload_identity_client_id,
@@ -61,7 +61,6 @@ from .prelude import (
     is_knative_serving_ready,
     is_license_applied,
     is_release_deployed,
-    is_resource_ready,
     parse_blob_location,
 )
 from .runtime_config import add_runtime_config
@@ -145,12 +144,10 @@ def compose(req: fnv1.RunFunctionRequest, rsp: fnv1.RunFunctionResponse):
     }
 
     k8gb_public_ip = ""
-    k8gb_public_ip_id = ""
-    k8gb_cluster_principal_id = ""
+    k8gb_node_resource_group = ""
     if k8gb_enabled:
         k8gb_public_ip = extract_k8gb_public_ip(observed_resources)
-        k8gb_public_ip_id = extract_k8gb_public_ip_id(observed_resources)
-        k8gb_cluster_principal_id = get_cluster_principal_id(observed_resources)
+        k8gb_node_resource_group = get_node_resource_group(observed_resources)
 
     oidc_issuer_url, _oidc_host = extract_oidc_info(backup, observed_resources)
 
@@ -192,7 +189,7 @@ def compose(req: fnv1.RunFunctionRequest, rsp: fnv1.RunFunctionResponse):
     add_uxp_release(rsp, id_val, uxp_version, uxp_deployed, mgr_args, config)
     add_usage_resources(rsp, id_val, config, k8gb_enabled=k8gb_enabled,
                         argocd_enabled=argocd_enabled,
-                        k8gb_role_emitted=bool(k8gb_public_ip_id and k8gb_cluster_principal_id))
+                        k8gb_ip_emitted=bool(k8gb_node_resource_group))
 
     # cert-manager is always installed (free component, no license gate) so the
     # k8gb/argocd add-ons can rely on it for Gateway TLS independently of knative.
@@ -209,9 +206,11 @@ def compose(req: fnv1.RunFunctionRequest, rsp: fnv1.RunFunctionResponse):
     if k8gb_enabled:
         add_k8gb_resources(rsp, id_val, k8gb, k8gb_geo_tag, k8gb_ext_geo_tags,
                            k8gb_deployed, location, provider_config,
-                           k8gb_public_ip_id, k8gb_cluster_principal_id, config,
+                           k8gb_node_resource_group,
+                           get_k8gb_lb_annotations(observed_resources), config,
+                           # Wait for the IP so the LB is created with it.
                            # Once emitted, keep it (dropping it would delete it).
-                           release_allowed=(is_resource_ready(observed_resources, "k8gb-ip-role")
+                           release_allowed=(bool(k8gb_node_resource_group and k8gb_public_ip)
                                             or "k8gb-release" in observed_resources))
 
     if argocd_enabled:
