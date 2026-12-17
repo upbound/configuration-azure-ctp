@@ -9,7 +9,9 @@ Azure analog notes:
 * The backup location is parsed from `<storage-account-name>/<container>`
   rather than an S3 ARN.
 * StorageAccount and Container are imported (managementPolicies do not
-  include Delete) so the data survives ControlPlane deletion.
+  include Delete) so the data survives ControlPlane deletion, unless
+  backup.retainOnDelete is "no" (e.g. in tests): then they follow the
+  ControlPlane's managementMode like every other resource.
 * The BackupConfig's objectStorage.provider is "Azure" and config.endpoint
   is the blob endpoint for the storage account.
 * credentials.source remains "InjectedIdentity" — the backup controller
@@ -36,6 +38,11 @@ def add_backup_resources(rsp, id_val, location, bucket_region, provider_config,
         "Deprovision": ["Observe", "Create"],
     }.get(config.get("management_mode"),
           ["Observe", "Create", "Update", "LateInitialize"])
+    # retainOnDelete "no": no explicit policy, so fn.py gives them the
+    # ControlPlane's managementPolicies (Full: deleted with the ControlPlane;
+    # the storage account takes its containers and blobs with it).
+    retain = backup.get("retainOnDelete", "yes") != "no"
+    policies = {"managementPolicies": storage_policies} if retain else {}
     storage_acct = {
         "apiVersion": "storage.azure.m.upbound.io/v1beta1",
         "kind": "Account",
@@ -48,7 +55,7 @@ def add_backup_resources(rsp, id_val, location, bucket_region, provider_config,
             }
         },
         "spec": {
-            "managementPolicies": storage_policies,
+            **policies,
             "forProvider": {
                 "location": bucket_region,
                 "resourceGroupNameSelector": {
@@ -80,7 +87,7 @@ def add_backup_resources(rsp, id_val, location, bucket_region, provider_config,
             }
         },
         "spec": {
-            "managementPolicies": storage_policies,
+            **policies,
             "forProvider": {
                 "storageAccountNameRef": {
                     "name": storage_account
