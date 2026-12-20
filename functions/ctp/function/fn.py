@@ -66,7 +66,7 @@ from .prelude import (
 )
 from .runtime_config import add_runtime_config
 from .status import update_status
-from .usages import add_usage_resources
+from .usages import add_backup_usage_resources, add_usage_resources
 from .uxp import add_uxp_release
 from .vpa import add_vpa_resources
 from .workload_identity import add_workload_identity_resources
@@ -222,6 +222,7 @@ def compose(req: fnv1.RunFunctionRequest, rsp: fnv1.RunFunctionResponse):
         add_backup_resources(rsp, id_val, location, bucket_region, provider_config,
                             storage_account, container_name,
                             backup, uxp_deployed, client_id, config)
+        add_backup_usage_resources(rsp, id_val, storage_account, config)
 
     if backup.get("enabled") == "yes" and oidc_issuer_url and uxp_deployed:
         add_workload_identity_resources(rsp, id_val, location, provider_config,

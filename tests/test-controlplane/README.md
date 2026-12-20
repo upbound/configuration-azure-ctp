@@ -26,6 +26,8 @@ are self-explanatory from their name.
 | `with-argocd-deployed` | cert-manager deployed -> issuer + certificate render; argocd deployed -> the root Application renders. |
 | `management-mode-provision` | Provision maps to a no-Delete policy on the AKS XR and every in-cluster Release/Object (via the comprehensive orphan loop); an explicit observe-only policy (k8gb CoreDNS) is preserved, not overwritten. |
 | `management-mode-deprovision` | Deprovision maps to adopt-and-delete (Create/Delete/Observe, no Update) on the AKS XR and every in-cluster Release/Object; the explicit observe-only policy (k8gb CoreDNS) is preserved. |
+| `management-mode-full-deletes-backup-storage` | Full deletes the backup StorageAccount and Container (`*`), ordered by Usages: Container, then StorageAccount, then the Network (whose resource group Azure won't delete while the account is in it). |
+| `management-mode-provision-keeps-backup-storage` | Provision never deletes the backup storage. |
 | `namespaced-backup` | The backup chain (StorageAccount/Container/BackupConfig) always renders once backup is enabled; workload-identity resources require the OIDC issuer plus UXP deployed. |
 | `namespaced-k8gb` | The Helm install target and in-cluster target namespace are the fixed child-cluster namespace, not the XR namespace. |
 | `namespaced-argocd` | The Helm install target is the fixed child-cluster namespace, not the XR namespace. |

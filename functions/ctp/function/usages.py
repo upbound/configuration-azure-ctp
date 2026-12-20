@@ -229,3 +229,36 @@ def add_usage_resources(rsp, id_val, config, k8gb_enabled=False,
                 f"{id_val}-{cr_name}",
                 f"ArgoCD {cr_name} Object must be removed before the AKS cluster is deleted",
                 config)
+
+
+def add_backup_usage_resources(rsp, id_val, storage_account, config):
+    """Order the backup storage teardown: Container, then StorageAccount, then
+    the Network (its resource group can't be deleted while the account is in
+    it). Emitted only when backup is enabled."""
+    ns = config["namespace"]
+    guards = (
+        ("usage-backup-storage-network",
+         {"apiVersion": "azure.platform.upbound.io/v1alpha1", "kind": "Network",
+          "resourceRef": {"name": id_val, "namespace": ns}},
+         {"apiVersion": "storage.azure.m.upbound.io/v1beta1", "kind": "Account",
+          "resourceRef": {"name": storage_account}},
+         "Backup StorageAccount must be deleted before the network's resource group"),
+        ("usage-backup-container-storage",
+         {"apiVersion": "storage.azure.m.upbound.io/v1beta1", "kind": "Account",
+          "resourceRef": {"name": storage_account, "namespace": ns}},
+         {"apiVersion": "storage.azure.m.upbound.io/v1beta1", "kind": "Container",
+          "resourceRef": {"name": f"{id_val}-backup-container"}},
+         "Backup Container must be deleted before its StorageAccount"),
+    )
+    for cr_name, of, by, reason in guards:
+        usage = {
+            "apiVersion": "protection.crossplane.io/v1beta1",
+            "kind": "Usage",
+            "metadata": {
+                "name": f"{id_val}-{cr_name}",
+                "namespace": ns,
+                "annotations": {"crossplane.io/composition-resource-name": cr_name}
+            },
+            "spec": {"of": of, "by": by, "reason": reason, "replayDeletion": True}
+        }
+        resource.update(rsp.desired.resources[cr_name], usage)
