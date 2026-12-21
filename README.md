@@ -506,11 +506,14 @@ Known caveats:
    for the next cron boundary before its first run. Manual `Backup` CRs
    work immediately but don't update the Schedule's `lastBackup`. See
    `../PORTING_NOTES.md` §4.5.
-2. **StorageAccount and Container** are emitted without `Delete`
-   (`["Observe", "Create", "Update", "LateInitialize"]`; `["Observe", "Create"]`
-   under `Deprovision`, `["Observe"]` under `ObserveOnly`) so backup data
-   survives XR deletion. To delete those resources on XR teardown, patch the
-   MRs to `["*"]` before deleting the XR.
+2. **StorageAccount and Container** follow `managementMode`. Under `Full`
+   (`["*"]`) they are deleted with the XR, before the network: they live in the
+   network's resource group, which Azure won't delete while it still holds
+   them. The other modes never delete them, so backup data survives XR
+   deletion (`["Observe", "Create", "Update", "LateInitialize"]` under
+   `Provision`, `["Observe", "Create"]` under `Deprovision`, `["Observe"]`
+   under `ObserveOnly`). Copy the backups elsewhere first if you need them
+   after deleting a `Full` control plane.
 3. **Inner-cluster license** must be a non-`SingleNodeKind` license to
    activate enterprise features (backup execution, ProviderVPA,
    FunctionKnativeRuntime).

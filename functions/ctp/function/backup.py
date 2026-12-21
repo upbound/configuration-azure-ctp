@@ -8,8 +8,10 @@ pending until UXP installs the BackupConfig CRD, then reconcile naturally.
 Azure analog notes:
 * The backup location is parsed from `<storage-account-name>/<container>`
   rather than an S3 ARN.
-* StorageAccount and Container are imported (managementPolicies do not
-  include Delete) so the data survives ControlPlane deletion.
+* StorageAccount and Container follow managementMode: Full deletes them
+  with the ControlPlane (they sit in the Network's resource group, which
+  Full deletes and Azure won't delete while it holds resources); the other
+  modes never delete them, so the backup data survives.
 * The BackupConfig's objectStorage.provider is "Azure" and config.endpoint
   is the blob endpoint for the storage account.
 * credentials.source remains "InjectedIdentity" — the backup controller
@@ -27,15 +29,17 @@ def add_backup_resources(rsp, id_val, location, bucket_region, provider_config,
     # selected by the network-id label. bucket_region defaults to the cluster
     # location but may differ for cross-region DR (an Azure resource may sit in
     # a different region than its resource group).
-    # StorageAccount and Container never include Delete. ObserveOnly makes no
-    # changes and Deprovision pushes no Update; Deprovision keeps Create like
-    # every other resource under it, so missing storage does not hold the XR
-    # off Ready.
+    # Full deletes the storage like everything else: it lives in the Network's
+    # resource group, and a retained account blocks that group's deletion
+    # ("the Resource Group still contains Resources"). The other modes never
+    # delete it. ObserveOnly makes no changes and Deprovision pushes no Update;
+    # Deprovision keeps Create like every other resource under it, so missing
+    # storage does not hold the XR off Ready.
     storage_policies = {
+        "Provision": ["Observe", "Create", "Update", "LateInitialize"],
         "ObserveOnly": ["Observe"],
         "Deprovision": ["Observe", "Create"],
-    }.get(config.get("management_mode"),
-          ["Observe", "Create", "Update", "LateInitialize"])
+    }.get(config.get("management_mode"), ["*"])
     storage_acct = {
         "apiVersion": "storage.azure.m.upbound.io/v1beta1",
         "kind": "Account",
