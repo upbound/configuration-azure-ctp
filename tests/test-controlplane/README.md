@@ -23,6 +23,7 @@ are self-explanatory from their name.
 | `vm-size-drift` | The running vmSize (`Standard_D4s_v3`) differs from the desired (`Standard_D2s_v3`); it is read from `status.aks.nodes` to drive `NodePoolVmSizeImmutable` and `status.controlplane.nodes.currentVmSize` (clusterName from `status.aks.clusterName`). The AKS XR is still composed with the desired vmSize; drift is reported only on status. |
 | `with-k8gb` | `nsName` is derived from spec params, so it is emitted even with no observed endpoint. |
 | `with-k8gb-endpoint` | The CoreDNS observe Object reports the provisioned Azure Standard LB IP; the XR surfaces the k8gb status contract for FleetGslb. |
+| `with-argocd` | The Envoy Gateway Release is guarded by the GatewayClass and the ArgoCD Gateway, so its controller is still running to remove the GatewayClass finalizer and the Gateway's data plane on teardown. |
 | `with-argocd-deployed` | cert-manager deployed -> issuer + certificate render; argocd deployed -> the root Application renders. |
 | `management-mode-provision` | Provision maps to a no-Delete policy on the AKS XR and every in-cluster Release/Object (via the comprehensive orphan loop); an explicit observe-only policy (k8gb CoreDNS) is preserved, not overwritten. |
 | `management-mode-deprovision` | Deprovision maps to adopt-and-delete (Create/Delete/Observe, no Update) on the AKS XR and every in-cluster Release/Object; the explicit observe-only policy (k8gb CoreDNS) is preserved. |

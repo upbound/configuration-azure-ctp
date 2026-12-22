@@ -53,6 +53,41 @@ def _emit_aks_usage(rsp, id_val, cr_name, by_api_version, by_kind, by_name,
     resource.update(rsp.desired.resources[cr_name], usage)
 
 
+def _emit_envoy_gateway_usage(rsp, id_val, cr_name, by_object, reason, config):
+    """Emit an `of: envoy-gateway Release, by: <Object>` Usage. The Envoy
+    Gateway controller removes the GatewayClass finalizer and a Gateway's data
+    plane, so it must still be running when those Objects are deleted."""
+    usage = {
+        "apiVersion": "protection.crossplane.io/v1beta1",
+        "kind": "Usage",
+        "metadata": {
+            "name": f"{id_val}-{cr_name}",
+            "namespace": config["namespace"],
+            "annotations": {
+                "crossplane.io/composition-resource-name": cr_name
+            }
+        },
+        "spec": {
+            "of": {
+                "apiVersion": "helm.m.crossplane.io/v1beta1",
+                "kind": "Release",
+                "resourceRef": {
+                    "name": f"{id_val}-envoy-gateway",
+                    "namespace": config["namespace"]
+                }
+            },
+            "by": {
+                "apiVersion": "kubernetes.m.crossplane.io/v1alpha1",
+                "kind": "Object",
+                "resourceRef": {"name": f"{id_val}-{by_object}"}
+            },
+            "reason": reason,
+            "replayDeletion": True
+        }
+    }
+    resource.update(rsp.desired.resources[cr_name], usage)
+
+
 def add_usage_resources(rsp, id_val, config, k8gb_enabled=False,
                         argocd_enabled=False, k8gb_role_emitted=False):
     usage_release_aks = {
@@ -134,6 +169,12 @@ def add_usage_resources(rsp, id_val, config, k8gb_enabled=False,
                 f"{id_val}-{cr_name}",
                 f"Envoy Gateway {cr_name} Object must be removed before the AKS cluster is deleted",
                 config)
+        # Without this the GatewayClass `eg` keeps its finalizer forever once
+        # the controller is gone, and teardown hangs.
+        _emit_envoy_gateway_usage(
+            rsp, id_val, "usage-envoy-gateway-gateway-class", "gateway-class",
+            "Envoy Gateway must stay installed until the GatewayClass is deleted",
+            config)
 
     if k8gb_enabled:
         _emit_aks_usage(
@@ -214,6 +255,10 @@ def add_usage_resources(rsp, id_val, config, k8gb_enabled=False,
             resource.update(rsp.desired.resources["usage-k8gb-ip-role-release"], usage_ip_role)
 
     if argocd_enabled:
+        _emit_envoy_gateway_usage(
+            rsp, id_val, "usage-envoy-gateway-argocd-gateway", "argocd-gateway",
+            "Envoy Gateway must stay installed until the ArgoCD Gateway and its data plane are deleted",
+            config)
         _emit_aks_usage(
             rsp, id_val, "usage-argocd-aks",
             "helm.m.crossplane.io/v1beta1", "Release",
