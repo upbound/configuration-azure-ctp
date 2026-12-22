@@ -25,7 +25,7 @@ name: End to End Testing
 # and approve anew. The approval is the gate, not the label: review the PR's
 # code, this workflow included, before approving. Fork PRs never start it, nor
 # does a bot adding the label. The PR can be queued without it (it isn't the
-# check e2e). It holds the e2e-control-plane lock while it waits for approval
+# check e2e). It holds the e2e lock while it waits for approval
 # and while it runs, so queue runs wait: approve or reject it promptly. A queue
 # run that waits past the queue's checkResponseTimeoutMinutes drops its PR from
 # the queue. Ask for one at a time: GitHub keeps one job waiting for the lock
@@ -55,10 +55,19 @@ name: End to End Testing
 # run, an Azure VNet after a green configuration-azure-ctp run). So, as uptest
 # did (kubectl wait managed --all --for=delete), the workflow waits until the
 # control planes hold no managed resources before it deletes them. Managed
-# resources still left then are stuck (a slow teardown has finished by then):
-# the run fails, lists them (job summary, artifact e2e-leaks) for a manual
-# cleanup, and still deletes the control plane, which would otherwise cost
-# money and block the next run. See "Check for leaked resources".
+# resources still left fail the run and are listed (job summary, artifact
+# e2e-leaks); the control plane is deleted in any case. See "Check for leaked
+# resources".
+#
+# Retry of early aborts: chainsaw (inside up test) ends an assert at the first
+# read error that isn't NotFound (a 503/504 without Retry-After, a 401 when the
+# org token expires, a connection outage over ~10 s) and then prints the last
+# mismatch, e.g. Ready "False", exactly as if the test had timed out. Only the
+# time gives it away: the assert failed long before the test's timeoutSeconds.
+# A test directory that failed that way runs once more, from a clean state
+# (the teardown above), if the job has the time left. The job summary lists
+# each retry with its elapsed time and timeout, so these flakes stay visible.
+# See "Run e2e tests".
 
 on:
   # On pull_request the required check e2e passes with a notice; e2e itself
@@ -66,6 +75,14 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
   merge_group: {}
+  # Weekly e2e of main: catches what changes without a PR (providers, cloud
+  # APIs, quotas, leaks). This file is the same in every repo, so one cron
+  # would start them all at once on the shared Space: it fires hourly on
+  # Saturdays instead, and each repo runs only in its own hour (job slot).
+  schedule:
+    - cron: '7 * * * 6'
+  # A manual run of main (e2e-run, environment e2e).
+  workflow_dispatch: {}
 
 permissions:
   contents: read
@@ -75,25 +92,48 @@ env:
   UP_VERSION: v0.56.0
 
 jobs:
+  # Scheduled runs only: this repo's hour on Saturdays, from its name (UTC),
+  # ~1-2 repos per hour. The other 23 scheduled runs end here.
+  slot:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    outputs:
+      run: ${{ steps.slot.outputs.run }}
+    steps:
+      - name: Pick this repo's hour
+        id: slot
+        run: |
+          slot=$(( $(printf '%s' "${GITHUB_REPOSITORY}" | cksum | cut -d' ' -f1) % 24 ))
+          hour=$(date -u +%-H)
+          echo "Weekly e2e slot: ${slot}:00 UTC (now ${hour}:xx)."
+          if [ "${slot}" -eq "${hour}" ]; then echo "run=true"; else echo "run=false"; fi >> "${GITHUB_OUTPUT}"
+
   e2e:
     # Not "e2e": that required check is the report job below.
     name: e2e-run
-    if: github.event_name == 'merge_group'
+    needs: slot
+    # !cancelled(): slot is skipped on merge_group and workflow_dispatch.
+    if: >-
+      !cancelled() && (github.event_name == 'merge_group'
+      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'schedule' && needs.slot.outputs.run == 'true'))
     environment: e2e
     permissions: &e2e-permissions
       contents: read
     # Real clusters and databases: the slowest suites take about 90 minutes.
     # Keep this below the merge queue's checkResponseTimeoutMinutes.
-    timeout-minutes: 180
+    timeout-minutes: &job-minutes 180
     env: &e2e-env
       UP_API_TOKEN: ${{ secrets.UP_E2E_API_TOKEN }}
       UP_ORG: ${{ secrets.UP_E2E_ORG }}
       UP_GROUP: ${{ secrets.UP_E2E_GROUP }}
       UP_ROBOT_ID: ${{ secrets.UP_E2E_ROBOT_ID }}
+      # For the retry's check of the time left (timeout-minutes can't read env).
+      E2E_JOB_MINUTES: *job-minutes
     # up test names the control planes <project>-uptest-<test>, so every run in
     # this repo uses the same ones: run them one at a time.
     concurrency: &e2e-lock
-      group: e2e-control-plane
+      group: e2e-lock
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     steps: &e2e-steps
@@ -112,6 +152,8 @@ jobs:
       - name: Detect e2e tests
         id: tests
         run: |
+          # The job's start, for the retry's check of the time left.
+          echo "E2E_START=$(date +%s)" >> "$GITHUB_ENV"
           shopt -s nullglob
           tests=(tests/e2etest-*)
           if [ ${#tests[@]} -eq 0 ]; then
@@ -162,32 +204,29 @@ jobs:
 
       # up test names its control planes <project>-uptest-<test>. Runs are
       # serialized per repo, so one that exists now was left behind by an
-      # earlier run (e.g. cancelled). Finish its teardown first: same script
-      # as "Check for leaked resources".
+      # earlier run (e.g. cancelled). Finish its teardown first: same script as
+      # "Check for leaked resources", reported without failing this run.
       - name: Finish leftover e2e teardowns
         id: before
         if: steps.tests.outputs.present == 'true' && steps.ctx.outcome == 'success'
         env:
           MODE: before
         run: &teardown |
-          # One script for both teardown steps (YAML anchor).
+          # One script for the three teardown steps (YAML anchor): before the
+          # tests (MODE=before), before a retry (retry) and after (after).
           #
-          # For each of this repo's e2e control planes, until no managed
-          # resource is left or the tests' longest cleanupTimeoutSeconds passed
-          # (1800 s without one; a cluster's teardown takes 10-20 minutes):
-          # - delete what only the test owns: the manifests up annotates with
-          #   cli.upbound.io/e2etest (a passed test deleted them already, a
-          #   failed one didn't), and managed resources no composite controls
-          #   (e.g. put into the test's extraResources, which up never
-          #   deletes). Composed resources are left to their composites, so
-          #   the teardown keeps Crossplane's order (Usages). Retried on each
-          #   round, since a Usage can reject a delete until its user is gone.
-          # - count the managed resources left.
-          # Then delete the control plane. Managed resources still left are a
-          # leak: list them (job summary; full objects in the artifact
-          # e2e-leaks, for a manual cleanup), delete the control plane anyway
-          # (they're stuck, not slow: keeping it costs money and blocks the
-          # next run) and fail.
+          # Every 30 s per control plane, until no managed resource is left:
+          # - phase 1: delete the test's manifests (cli.upbound.io/e2etest);
+          # - phase 2, once nothing is deleting: what up never deletes
+          #   (extraResources) and resources whose owner is gone. They're often
+          #   prerequisites (network, cluster), so they go last.
+          # No progress for 10 min (a cluster plateaus ~7): phase 2 stops
+          # waiting, and resources deleting for 10 min are unstuck: drop
+          # external-create-pending; orphan helm Releases and kubernetes
+          # Objects (they live in the cluster being deleted).
+          # Ends at 0, or after cleanupTimeoutSeconds (default 1800) without
+          # progress, at most twice that. Then the control plane is deleted;
+          # anything left fails the run and is listed for a manual cleanup.
           #
           # GitHub runs this with bash -e: a failed lookup (e.g. no claim
           # category) must not end the teardown, so errexit is off.
@@ -198,10 +237,12 @@ jobs:
           [ -n "${PROJECT}" ] || { echo "::error::no metadata.name in upbound.yaml"; exit 1; }
           timeout=$(grep -rhoE 'cleanupTimeoutSeconds *[:=] *[0-9]+' tests/e2etest-* 2>/dev/null | grep -oE '[0-9]+$' | sort -n | tail -1)
           timeout=${timeout:-1800}
+          stall=600
           up ctx "${BASE}" >/dev/null || { echo "::error::cannot switch up context"; exit 1; }
           out=$(up ctp list --format json) || { echo "::error::cannot list control planes"; exit 1; }
           [ "${out}" = "No control planes found" ] && out='[]'
-          ctps=$(jq -r --arg p "${PROJECT}-uptest-" '.[] | select(.metadata.deletionTimestamp == null) | .metadata.name | select(startswith($p))' <<<"${out}")
+          # A test without metadata.name gets <project>-uptest, without the suffix.
+          ctps=$(jq -r --arg p "${PROJECT}-uptest" '.[] | select(.metadata.deletionTimestamp == null) | .metadata.name | select(. == $p or startswith($p + "-"))' <<<"${out}")
           # Before a run, an e2e control plane already being deleted (e.g. by the
           # previous run) must still be waited for below, or up test collides with it.
           [ -z "${ctps}" ] && echo "No e2e control planes to tear down."
@@ -213,52 +254,137 @@ jobs:
             grep -q "doesn't have a resource type" /tmp/kubectl.err && { echo '{"items":[]}'; return 0; }
             cat /tmp/kubectl.err >&2; return 1
           }
-          # Deletes what only the test owns (see above), if not deleting yet.
-          delete_test_owned() {
-            local cat
-            for cat in composite claim; do
-              kubectl get "${cat}" -A -o json 2>/dev/null \
-                | jq -r '.items[] | select(.metadata.annotations["cli.upbound.io/e2etest"] == "true")
-                    | select(.metadata.deletionTimestamp == null)
-                    | "\(.kind | ascii_downcase).\(.apiVersion | split("/")[0]) \(.metadata.name) \(.metadata.namespace // "")"'
-            done
-            jq -r '.items[] | select([.metadata.ownerReferences[]? | select(.controller == true)] | length == 0)
-                | select(.metadata.deletionTimestamp == null)
-                | "\(.kind | ascii_downcase).\(.apiVersion | split("/")[0]) \(.metadata.name) \(.metadata.namespace // "")"' <<<"${mrs}"
+          # The composites and claims, as one array.
+          composites() {
+            { kubectl get composite -A -o json 2>/dev/null || echo '{"items":[]}'; \
+              kubectl get claim -A -o json 2>/dev/null || echo '{"items":[]}'; } | jq -s '[.[].items[]]'
           }
-          clean="" leaked=""
+          # "<kind>.<group> <name> <namespace>", for kubectl.
+          REF='def ref: "\(.kind | ascii_downcase).\(.apiVersion | split("/")[0]) \(.metadata.name) \(.metadata.namespace // "")";'
+          # Deletes what only the test owns (see above), if not deleting yet.
+          # Prints the resources to delete now. Reads xrs, mrs and stalled.
+          delete_test_owned() {
+            local ann
+            ann=$(jq '[.[] | select(.metadata.annotations["cli.upbound.io/e2etest"] == "true")]' <<<"${xrs}")
+            # Phase 1: the test's own manifests (annotated by up).
+            jq -r "${REF}"' .[] | select(.metadata.deletionTimestamp == null) | ref' <<<"${ann}"
+            if ! ${stalled}; then
+              [ "$(jq length <<<"${ann}")" -gt 0 ] && return
+              # Phase 2 once phase 1's deletions are through (nothing deleting).
+              if jq -e '[.[] | select(.metadata.deletionTimestamp != null)] | length > 0' <<<"${xrs}" >/dev/null \
+                || jq -e '[.items[] | select(.metadata.deletionTimestamp != null)] | length > 0' <<<"${mrs}" >/dev/null; then
+                return
+              fi
+            fi
+            # Phase 2: what the test created around them (extraResources), usually
+            # prerequisites of the manifests (a network, a cluster), so they go
+            # last: composites, claims and managed resources that no live
+            # composite controls and no live claim is bound to.
+            { jq -c '.[]' <<<"${xrs}"; jq -c '.items[]' <<<"${mrs}"; } \
+              | jq -r --argjson live "$(jq '[.[] | select(.metadata.deletionTimestamp == null) | .metadata.uid]' <<<"${xrs}")" \
+                  --argjson names "$(jq '[.[] | select(.metadata.deletionTimestamp == null) | "\(.kind)/\(.metadata.namespace // "")/\(.metadata.name)"]' <<<"${xrs}")" \
+                  "${REF}"' select(.metadata.deletionTimestamp == null)
+                  | select(any(.metadata.ownerReferences[]?; .controller == true and (.uid | IN($live[]))) | not)
+                  | (.spec.claimRef // .spec.crossplane.claimRef) as $c
+                  | select($c == null or ("\($c.kind)/\($c.namespace // "")/\($c.name)" | IN($names[]) | not))
+                  | ref'
+          }
+          # Unsticks managed resources deleting for ${stall} s or more (see
+          # above), if not done yet. Reads mrs; records them in ${unstuck}.
+          unstick() {
+            jq -r --argjson now "$(date +%s)" --argjson stall "${stall}" "${REF}"'
+                .items[] | select(.metadata.deletionTimestamp != null)
+                | select((.metadata.deletionTimestamp | fromdateiso8601) <= $now - $stall)
+                | (.apiVersion | split("/")[0]) as $g
+                | (.metadata.annotations // {}) as $a
+                # As crossplane-runtime ExternalCreateIncomplete: pending newer than succeeded/failed.
+                | if ($a["crossplane.io/external-create-pending"] // "") > ([$a["crossplane.io/external-create-succeeded"] // "", $a["crossplane.io/external-create-failed"] // ""] | max) then "pending \(ref)"
+                  elif ($g | test("^(kubernetes|helm)\\.m\\.crossplane\\.io$"))
+                    and ((.spec.managementPolicies // ["*"]) | any(. == "*" or . == "Delete")) then "policy \(ref)"
+                  elif ($g | test("^(kubernetes|helm)\\.crossplane\\.io$"))
+                    and .spec.deletionPolicy != "Orphan" then "orphan \(ref)"
+                  else empty end' <<<"${mrs}" \
+              | while read -r how kind name ns; do
+                  what="${kind}/${name}${ns:+ (namespace ${ns})}"
+                  case "${how}" in
+                    pending)
+                      echo "Unsticking ${what}: removing crossplane.io/external-create-pending"
+                      echo "- ${what}: removed crossplane.io/external-create-pending" >> "${unstuck}"
+                      kubectl annotate "${kind}" "${name}" ${ns:+-n "${ns}"} crossplane.io/external-create-pending- ;;
+                    policy)
+                      echo "Orphaning ${what}: stuck deleting"
+                      echo "- ${what}: orphaned (stuck deleting)" >> "${unstuck}"
+                      kubectl patch "${kind}" "${name}" ${ns:+-n "${ns}"} --type merge \
+                        -p '{"spec":{"managementPolicies":["Observe","Create","Update","LateInitialize"]}}' ;;
+                    orphan)
+                      echo "Orphaning ${what}: stuck deleting"
+                      echo "- ${what}: orphaned (stuck deleting)" >> "${unstuck}"
+                      kubectl patch "${kind}" "${name}" ${ns:+-n "${ns}"} --type merge -p '{"spec":{"deletionPolicy":"Orphan"}}' ;;
+                  esac
+                done
+          }
+          clean="" stuck=""
           for c in ${ctps}; do
             echo "::group::${c}"
             if ! up ctx "${BASE}/${c}" >/dev/null; then
-              echo "::error::cannot connect to ${c}; keeping it (it may hold resources; delete it by hand)"
-              leaked="${leaked} ${c}"; echo "::endgroup::"; continue
+              echo "::error::cannot connect to ${c}: its resources weren't checked"
+              clean="${clean} ${c}" stuck="${stuck} ${c}"; echo "::endgroup::"; continue
             fi
-            deadline=$(( $(date +%s) + timeout )) empty=false
+            start=$(date +%s)
+            deadline=$(( start + timeout )) hard=$(( start + 2 * timeout ))
+            low="" progress=${start} stalled=false empty=false
+            unstuck="${RUNNER_TEMP}/e2e-unstuck-${MODE}-${c}.md"
+            : > "${unstuck}"
             while :; do
+              now=$(date +%s)
               if mrs=$(managed); then
-                delete_test_owned | while read -r kind name ns; do
+                xrs=$(composites)
+                n=$(jq '.items | length' <<<"${mrs}")
+                total=$(( n + $(jq length <<<"${xrs}") ))
+                if [ -z "${low}" ] || [ "${total}" -lt "${low}" ]; then low=${total} progress=${now}; fi
+                if ! ${stalled} && [ $(( now - progress )) -ge "${stall}" ]; then
+                  stalled=true
+                  echo "$(date -u +%H:%M:%S) No progress for $(( stall / 60 )) minutes: phase 2 no longer waits for what is being deleted"
+                fi
+                unstick
+                delete_test_owned | awk '!seen[$0]++' | while read -r kind name ns; do
                   echo "Deleting ${kind}/${name}${ns:+ (namespace ${ns})}"
                   kubectl delete "${kind}" "${name}" ${ns:+-n "${ns}"} --wait=false || true
                 done
-                n=$(jq '.items | length' <<<"${mrs}")
                 [ "${n}" -eq 0 ] && { empty=true; break; }
                 echo "$(date -u +%H:%M:%S) ${n} managed resources left"
               else
                 echo "$(date -u +%H:%M:%S) cannot list managed resources"
                 mrs='{"items":[]}'
               fi
-              [ "$(date +%s)" -ge "${deadline}" ] && break
+              # Past the deadline, wait on only while the teardown progresses.
+              if [ "${now}" -ge "${deadline}" ]; then
+                { [ $(( now - progress )) -ge "${stall}" ] || [ "${now}" -ge "${hard}" ]; } && break
+              fi
               sleep 30
             done
-            clean="${clean} ${c}"
+            if [ -s "${unstuck}" ]; then
+              {
+                echo "### ⚠️ ${c}: unstuck managed resources that were stuck deleting"
+                echo
+                grep -q orphaned "${unstuck}" && printf '%s\n\n' "Orphaned objects hung because their cluster or controller was deleted first: an ordering bug in the composition (a missing Usage)."
+                cat "${unstuck}"
+                echo
+              } | tee -a "${GITHUB_STEP_SUMMARY}"
+              grep -q orphaned "${unstuck}" \
+                && echo "::warning title=e2e teardown::${c}: orphaned in-cluster objects stuck deleting (job summary); fix the composition's deletion order."
+            fi
             if ${empty}; then
               echo "No managed resources left."
+              clean="${clean} ${c}"
             else
-              leaked="${leaked} ${c}"
               mkdir -p "${RUNNER_TEMP}/e2e-leaks"
               printf '%s' "${mrs}" > "${RUNNER_TEMP}/e2e-leaks/${MODE}-${c}.json"
+              clean="${clean} ${c}" stuck="${stuck} ${c}"
               {
-                echo "### ❌ ${c}: managed resources left (deleted the control plane anyway; delete these by hand)"
+                echo "### ❌ ${c}: managed resources left (deleted the control plane anyway)"
+                echo
+                echo "Delete these by hand (external names below, full objects in the artifact e2e-leaks). Deleting: no means the teardown never got to them."
                 echo
                 echo "| Resource | External name | Deleting | Synced | Message |"
                 echo "|---|---|---|---|---|"
@@ -275,20 +401,20 @@ jobs:
             echo "Deleting control plane ${c}"
             up ctp delete "${c}" || echo "::warning::cannot delete ${c}"
           done
-          if [ -n "${leaked}" ]; then
+          if [ -n "${stuck}" ]; then
             echo "leaked=true" >> "${GITHUB_OUTPUT}"
-            echo "::error title=e2e leak::Managed resources left on${leaked}; deleted the control plane(s) anyway. Delete the cloud resources by hand (job summary, artifact e2e-leaks) and fix the teardown."
-            # Before a run the leak is an earlier run's (e.g. cancelled): report
-            # it, but don't fail this run for it.
-            [ "${MODE}" = after ] && exit 1
+            echo "::error title=e2e leak::Managed resources left on${stuck}; deleted the control plane(s) anyway. Delete the cloud resources by hand (job summary, artifact e2e-leaks) and fix the teardown."
+            # Before a run the leak is an earlier run's: report, don't fail.
+            # Before a retry it is the failed attempt's: fail (no retry).
+            [ "${MODE}" = before ] || exit 1
           fi
           [ "${MODE}" = after ] && exit 0
-          # Before a run: wait until the deleted control planes are gone, or up
-          # test would collide with them.
+          # Before a run or a retry: wait until the deleted control planes are
+          # gone, or up test would collide with them.
           for _ in $(seq 1 60); do
             out=$(up ctp list --format json) || { echo "::error::cannot list control planes"; exit 1; }
             [ "${out}" = "No control planes found" ] && exit 0
-            left=$(jq -r --arg p "${PROJECT}-uptest-" '.[].metadata.name | select(startswith($p))' <<<"${out}")
+            left=$(jq -r --arg p "${PROJECT}-uptest" '.[].metadata.name | select(. == $p or startswith($p + "-"))' <<<"${out}")
             [ -z "${left}" ] && exit 0
             sleep 10
           done
@@ -301,13 +427,115 @@ jobs:
       - name: Run e2e tests
         id: run
         if: steps.tests.outputs.present == 'true'
-        run: |
+        env:
+          ATTEMPT: 1
+        run: &e2e-run |
+          # One script for both attempts (YAML anchor): attempt 1 runs every
+          # tests/e2etest-* directory, attempt 2 (step "Retry e2e tests that
+          # ended early") those in RETRY. One up test run per directory, each
+          # with its own log, so a failed directory can be retried alone.
+          #
+          # Attempt 1 marks a failed directory for the retry only if each of
+          # its failed tests ended early on an assert: chainsaw's apply test
+          # (apply the manifests, assert their conditions) failed on an assert
+          # in less than 80% of the test's timeoutSeconds, and up wasn't
+          # interrupted (a cancelled job prints "Interrupted. Cleaning up" and
+          # looks the same). A real timeout (elapsed ~ timeoutSeconds), a setup
+          # or apply error, a failed delete, or a log this doesn't recognize is
+          # not retried. If any failure isn't retried, a retry can't make the
+          # run pass: the step fails right away.
+          #
+          # errexit off: a failed test or a grep without a match must not end
+          # the loop.
+          set +e
+          set -uo pipefail
           shopt -s nullglob
-          tests=(tests/e2etest-*)
-          up test run "${tests[@]}" --e2e --skip-control-plane-cleanup
+          # A directory's timeoutSeconds, one per test (up requires it).
+          timeouts() {
+            grep -rhoE --include='*.k' --include='*.py' --include='*.yaml' --include='*.yml' \
+              '(^|[^A-Za-z_])timeoutSeconds *[:=] *[0-9]+' "$1" | grep -oE '[0-9]+$'
+          }
+          if [ "${ATTEMPT}" = 1 ]; then
+            tests=(tests/e2etest-*)
+          else
+            read -ra tests <<<"${RETRY}"
+            # The time left until timeout-minutes must cover the retried tests'
+            # timeouts plus 30 minutes for setup and the leak check's teardown;
+            # a job timeout would kill the retry and skip that teardown.
+            need=1800
+            for t in "${tests[@]}"; do
+              need=$(( need + $(timeouts "${t}" | awk '{s += $1} END {print s + 0}') ))
+            done
+            left=$(( E2E_JOB_MINUTES * 60 - ($(date +%s) - E2E_START) ))
+            if [ "${left}" -lt "${need}" ]; then
+              msg="No retry: it needs about $(( need / 60 )) min, the job has $(( left / 60 )) min left."
+              echo "- ❌ ${msg}" >> "${GITHUB_STEP_SUMMARY}"
+              echo "::error title=e2e retry::${msg}"
+              exit 1
+            fi
+          fi
+          failed=() retry=()
+          for t in "${tests[@]}"; do
+            log="${RUNNER_TEMP}/e2e-${t##*/}-${ATTEMPT}.log"
+            if up test run "${t}" --e2e --skip-control-plane-cleanup 2>&1 | tee "${log}"; then
+              [ "${ATTEMPT}" = 2 ] && echo "- ✅ \`${t}\` passed on the retry." >> "${GITHUB_STEP_SUMMARY}"
+              continue
+            fi
+            failed+=("${t}")
+            if [ "${ATTEMPT}" = 2 ]; then
+              echo "- ❌ \`${t}\` failed again on the retry." >> "${GITHUB_STEP_SUMMARY}"
+              continue
+            fi
+            # From up's summary "Failed tests: N" and, per failed test,
+            # chainsaw's "--- FAIL: chainsaw/apply (749.56s)" and its
+            # "| ASSERT | ERROR |" line (colored: [^|]* skips the codes).
+            n=$(grep -oE 'Failed tests: +[0-9]+' "${log}" | grep -oE '[0-9]+$' | tail -1)
+            budget=$(timeouts "${t}" | sort -n | head -1)
+            secs=$(grep -oE -- '--- FAIL: chainsaw/apply \([0-9.]+s\)' "${log}" | grep -oE '[0-9.]+s' | tr -d s)
+            applies=$(grep -c . <<<"${secs}")
+            asserts=$(grep -cE '\|[^|]*ASSERT[^|]*\|[^|]*ERROR[^|]*\|' "${log}")
+            early=$(awk -v b="${budget:-0}" 'NF && $1 < 0.8 * b {n++} END {print n + 0}' <<<"${secs}")
+            took=$(awk -v b="${budget:-0}" 'NF {printf "%s%d s of its %d s timeoutSeconds (%d%%)", (NR > 1 ? ", " : ""), $1, b, (b ? 100 * $1 / b : 0)}' <<<"${secs}")
+            if grep -q 'Interrupted. Cleaning up' "${log}"; then why="up was interrupted"
+            elif [ -z "${n}" ] || [ -z "${budget}" ]; then why="no up test summary or timeoutSeconds found"
+            elif [ "${applies}" -ne "${n}" ] || [ "${asserts}" -ne "${n}" ]; then why="not an assert failure (setup, apply or delete)"
+            elif [ "${early}" -ne "${n}" ]; then why="the assert ran ${took}: a real timeout"
+            else
+              retry+=("${t}")
+              echo "- ⚠️ \`${t}\`: the assert ended after ${took}, without an interrupt: an early abort (chainsaw ends an assert on a transient API error and reports the last mismatch, as on a timeout). Retrying once, after a teardown." >> "${GITHUB_STEP_SUMMARY}"
+              continue
+            fi
+            echo "- ❌ \`${t}\` failed; no retry: ${why}." >> "${GITHUB_STEP_SUMMARY}"
+          done
+          [ "${#failed[@]}" -eq 0 ] && exit 0
+          if [ "${ATTEMPT}" = 1 ] && [ "${#retry[@]}" -eq "${#failed[@]}" ]; then
+            echo "retry=${retry[*]}" >> "${GITHUB_OUTPUT}"
+            echo "::warning title=e2e retry::${retry[*]}: the assert ended early (job summary). Retrying once, after a teardown."
+            exit 0
+          fi
+          exit 1
+
+      # Only after attempt 1 passed with early aborts to retry (step output
+      # retry): tear their control planes down to a clean state first, with
+      # the leak check. A leak fails the run instead of a retry.
+      - name: Tear down before the retry
+        id: reset
+        if: steps.run.outputs.retry != ''
+        env:
+          MODE: retry
+        run: *teardown
+
+      - name: Retry e2e tests that ended early
+        id: retry
+        if: steps.run.outputs.retry != ''
+        env:
+          ATTEMPT: 2
+          RETRY: ${{ steps.run.outputs.retry }}
+        run: *e2e-run
 
       # Also after a failed or cancelled run. Fails the run when managed
-      # resources remain (a leak) and keeps their control plane.
+      # resources remain (a leak). Keeps their control plane only if some of
+      # them were never deleted.
       - name: Check for leaked resources
         id: leaks
         if: always() && steps.tests.outputs.present == 'true' && steps.ctx.outcome == 'success'
@@ -318,7 +546,9 @@ jobs:
       # The leaked managed resources (full objects: external names, IDs), for
       # the manual cleanup.
       - name: Upload the leaked resources
-        if: always() && (steps.before.outputs.leaked == 'true' || steps.leaks.outputs.leaked == 'true')
+        if: >-
+          always() && (steps.before.outputs.leaked == 'true' || steps.reset.outputs.leaked == 'true'
+          || steps.leaks.outputs.leaked == 'true')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: e2e-leaks-${{ github.job }}
@@ -337,7 +567,7 @@ jobs:
       && github.event.pull_request.head.repo.full_name == github.repository
     environment: e2e-pr
     permissions: *e2e-permissions
-    timeout-minutes: 180
+    timeout-minutes: *job-minutes
     env: *e2e-env
     concurrency: *e2e-lock
     runs-on: ubuntu-24.04
@@ -350,7 +580,7 @@ jobs:
   report:
     name: e2e
     needs: e2e
-    if: always()
+    if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
     runs-on: ubuntu-24.04
     steps:
       - name: Report the e2e result

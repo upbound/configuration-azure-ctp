@@ -121,7 +121,9 @@ spec:
                         description: >-
                           Azure Blob container reference for backup storage in the form
                           "<storage-account-name>/<container-name>". The storage account and
-                          container are created if missing and never deleted by Crossplane.
+                          container are created if missing. They live in the control plane's
+                          resource group, so managementMode Full deletes them with the control
+                          plane; the other modes never delete them.
                         pattern: '^[a-z0-9]+/[a-z0-9-]+$'
                       bucketRegion:
                         type: string
