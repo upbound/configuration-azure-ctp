@@ -31,7 +31,7 @@ def add_vpa_resources(rsp, id_val, vpa, vpa_ready, config):
                     "name": "vpa",
                     "repository": "https://charts.fairwinds.com/stable",
                     # renovate: datasource=helm depName=vpa registryUrl=https://charts.fairwinds.com/stable
-                    "version": "4.10.1"
+                    "version": "4.12.5"
                 },
                 "namespace": "kube-system",
                 "skipCreateNamespace": False,
