@@ -345,16 +345,24 @@ exists.
 
 **CoreDNS is pinned to a static Public IP.** `glueAddresses` must stay stable
 across LB recreates (chart upgrades, node pool changes, etc.), so the
-composition reserves a static Azure Standard `PublicIP` (`<id>-k8gb-ip`) in the
-cluster's network resource group before installing k8gb. The k8gb Helm
-`Release` is emitted unconditionally, and the CoreDNS Service always carries
-the `service.beta.kubernetes.io/azure-pip-name` and
+composition reserves a static Azure Standard `PublicIP` (`<id>-k8gb-nrg-ip`) in
+the AKS node resource group (`MC_...`), read from the composed AKS XR's
+`status.aks.nodeResourceGroup` (configuration-azure-aks releases after v2.0.3). The AKS
+cluster identity has Contributor on that resource group from creation, so
+attaching the IP needs no role assignment
+([Microsoft docs](https://learn.microsoft.com/en-us/azure/aks/static-ip)).
+The k8gb Helm `Release` is emitted once the IP is allocated, and the CoreDNS
+Service carries the `service.beta.kubernetes.io/azure-pip-name` and
 `service.beta.kubernetes.io/azure-load-balancer-resource-group` annotations
-(the latter hardcodes `<id>-rg`); the Azure cloud provider binds the named
-reserved IP to the LB once it is allocated and the RoleAssignment below has
-propagated. `glueAddresses` and `delegationRecord` are populated straight from
+naming it. `glueAddresses` and `delegationRecord` are populated straight from
 the pinned `PublicIP`'s `status.atProvider.ipAddress`, not from the observed
 Service endpoint.
+
+The IP shares the AKS cluster's lifetime: AKS deletes the node resource group
+with the cluster. On teardown, `Usage`s delete the k8gb `Release` (and the LB
+referencing the IP) first, then the IP, then the cluster. Node resource group
+lockdown in `ReadOnly` mode is not supported. Unverified: its deny assignment
+may block Crossplane from creating the IP there.
 
 The CoreDNS Service serves **UDP and TCP :53** (`use_tcp: true` on the k8gb
 chart's CoreDNS zone), as k8gb requires. Mixed-protocol LoadBalancer Services
@@ -374,20 +382,11 @@ kubectl -n k8gb patch svc k8gb-coredns --type=json \
 
 Later Helm upgrades then leave both ports in place.
 
-Attaching a reserved Public IP to a LoadBalancer Service is itself an Azure
-RBAC-guarded operation. The composition grants the AKS cluster's SystemAssigned
-identity **Network Contributor** on the Public IP's resource group (not just
-the IP itself) via a namespaced `RoleAssignment` (`<id>-k8gb-ip-role`), using
-the principal ID read from the composed AKS XR's
-`status.aks.identityPrincipalId`. The grant is scoped to the resource group
-because the Azure cloud provider lists Public IPs at resource-group scope, not
-per-resource; `<id>-rg` holds only this cluster's network resources. This
-requires `configuration-azure-aks >= v2.0.3`: on older sub-configurations the
-AKS XR does not surface `status.aks.identityPrincipalId`, so the
-`RoleAssignment` (and its teardown `Usage`) are never created, the CoreDNS
-LoadBalancer cannot attach the reserved Public IP, and k8gb will not become
-ready. On teardown, a `Usage` defers releasing the Public IP until the k8gb
-`Release` (and the LB referencing the IP) is fully gone.
+**Upgrading from a release that kept the IP in `<id>-rg`:** the IP moves to the
+node resource group once, so `glueAddresses` change once. The composition
+creates the new IP, points the CoreDNS Service at it, and deletes the old IP
+(`<id>-k8gb-ip`) and its `RoleAssignment` (`<id>-k8gb-ip-role`). Until the AKS
+XR reports its node resource group, the k8gb `Release` keeps its current IP.
 
 ### ArgoCD
 

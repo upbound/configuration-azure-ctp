@@ -130,16 +130,6 @@ def is_release_deployed(observed: Dict, name: str) -> bool:
     return state == "deployed"
 
 
-def is_resource_ready(observed: Dict, name: str) -> bool:
-    """True when the observed composed resource reports Ready=True."""
-    obs = observed.get(name)
-    if not obs:
-        return False
-    res = obs.resource if hasattr(obs, "resource") else obs
-    return any(c.get("type") == "Ready" and c.get("status") == "True"
-               for c in res.get("status", {}).get("conditions", []))
-
-
 def is_knative_serving_ready(observed: Dict) -> bool:
     """True when the KnativeServing CR reports Ready=True in its embedded
     manifest status (provider-kubernetes Object)."""
@@ -235,15 +225,27 @@ def get_cluster_name(observed: Dict) -> str:
     return res.get("status", {}).get("aks", {}).get("clusterName", "")
 
 
-def get_cluster_principal_id(observed: Dict) -> str:
-    """Return the AKS cluster's SystemAssigned identity principalId from the
-    composed AKS XR's status.aks.identityPrincipalId (configuration-azure-aks
-    >= the release that surfaces it), or "" until present."""
+def get_node_resource_group(observed: Dict) -> str:
+    """Return the AKS node resource group (MC_...) from the composed AKS XR's
+    status.aks.nodeResourceGroup (configuration-azure-aks releases after v2.0.3), or ""
+    until present."""
     obs = observed.get("aks")
     if not obs:
         return ""
     res = obs.resource if hasattr(obs, "resource") else obs
-    return res.get("status", {}).get("aks", {}).get("identityPrincipalId", "")
+    return res.get("status", {}).get("aks", {}).get("nodeResourceGroup", "")
+
+
+def get_k8gb_lb_annotations(observed: Dict) -> Dict:
+    """The CoreDNS Service annotations of the observed k8gb Release, or {}.
+    Kept on the Release while the node resource group is not known yet."""
+    obs = observed.get("k8gb-release")
+    if not obs:
+        return {}
+    res = obs.resource if hasattr(obs, "resource") else obs
+    service = (res.get("spec", {}).get("forProvider", {}).get("values", {})
+               .get("coredns", {}).get("service", {}))
+    return dict(service.get("annotations", {}))
 
 
 def derive_k8gb_geo_tag(k8gb_param: Optional[Dict], location: str,
@@ -299,18 +301,9 @@ def extract_coredns_endpoint(observed: Dict) -> str:
 def extract_k8gb_public_ip(observed: Dict) -> str:
     """The pinned k8gb CoreDNS static IP, read from the composed Azure PublicIP
     MR's status.atProvider.ipAddress. Empty until Azure allocates it."""
-    obs = observed.get("k8gb-ip")
+    obs = observed.get("k8gb-nrg-ip")
     if not obs:
         return ""
     res = obs.resource if hasattr(obs, "resource") else obs
     return res.get("status", {}).get("atProvider", {}).get("ipAddress", "")
 
-
-def extract_k8gb_public_ip_id(observed: Dict) -> str:
-    """The pinned k8gb Public IP's Azure resource ID (RoleAssignment scope).
-    Empty until the PublicIP MR reports it."""
-    obs = observed.get("k8gb-ip")
-    if not obs:
-        return ""
-    res = obs.resource if hasattr(obs, "resource") else obs
-    return res.get("status", {}).get("atProvider", {}).get("id", "")

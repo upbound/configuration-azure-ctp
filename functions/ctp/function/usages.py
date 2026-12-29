@@ -54,7 +54,7 @@ def _emit_aks_usage(rsp, id_val, cr_name, by_api_version, by_kind, by_name,
 
 
 def add_usage_resources(rsp, id_val, config, k8gb_enabled=False,
-                        argocd_enabled=False, k8gb_role_emitted=False):
+                        argocd_enabled=False, k8gb_ip_emitted=False):
     usage_release_aks = {
         "apiVersion": "protection.crossplane.io/v1beta1",
         "kind": "Usage",
@@ -150,68 +150,47 @@ def add_usage_resources(rsp, id_val, config, k8gb_enabled=False,
             f"{id_val}-k8gb-coredns",
             "k8gb CoreDNS observe Object must be removed before the AKS cluster is deleted",
             config)
-        # Release the reserved Public IP only after the k8gb Release (and its
-        # LB, which references the IP) is gone.
-        usage_ip = {
-            "apiVersion": "protection.crossplane.io/v1beta1",
-            "kind": "Usage",
-            "metadata": {
-                "name": f"{id_val}-usage-k8gb-ip-release",
-                "namespace": config["namespace"],
-                "annotations": {
-                    "crossplane.io/composition-resource-name": "usage-k8gb-ip-release"
-                }
-            },
-            "spec": {
-                "of": {
-                    "apiVersion": "network.azure.m.upbound.io/v1beta1",
-                    "kind": "PublicIP",
-                    "resourceRef": {
-                        "name": f"{id_val}-k8gb-ip",
-                        "namespace": config["namespace"]
-                    }
-                },
-                "by": {
-                    "apiVersion": "helm.m.crossplane.io/v1beta1",
-                    "kind": "Release",
-                    "resourceRef": {"name": f"{id_val}-k8gb"}
-                },
-                "reason": "CoreDNS reserved Public IP must be released only after the k8gb Release (and its LB) is gone",
-                "replayDeletion": True
-            }
-        }
-        resource.update(rsp.desired.resources["usage-k8gb-ip-release"], usage_ip)
-
-        # The AKS cloud provider also LISTs Public IPs on the delete path
-        # (EnsureLoadBalancerDeleted), so keep the Network Contributor grant
-        # until the k8gb Release (and its LB) is gone. Gated on the same
-        # condition as the RoleAssignment itself (k8gb.py), otherwise this
-        # Usage dangles on a RoleAssignment that was never emitted.
-        if k8gb_role_emitted:
-            usage_ip_role = {
+        # Only once the IP is emitted (it waits for the node RG).
+        if k8gb_ip_emitted:
+            # Release the reserved Public IP only after the k8gb Release (and
+            # its LB, which references the IP) is gone.
+            usage_ip = {
                 "apiVersion": "protection.crossplane.io/v1beta1",
                 "kind": "Usage",
                 "metadata": {
-                    "name": f"{id_val}-usage-k8gb-ip-role-release",
+                    "name": f"{id_val}-usage-k8gb-ip-release",
                     "namespace": config["namespace"],
-                    "annotations": {"crossplane.io/composition-resource-name": "usage-k8gb-ip-role-release"}
+                    "annotations": {
+                        "crossplane.io/composition-resource-name": "usage-k8gb-ip-release"
+                    }
                 },
                 "spec": {
                     "of": {
-                        "apiVersion": "authorization.azure.m.upbound.io/v1beta1",
-                        "kind": "RoleAssignment",
-                        "resourceRef": {"name": f"{id_val}-k8gb-ip-role", "namespace": config["namespace"]}
+                        "apiVersion": "network.azure.m.upbound.io/v1beta1",
+                        "kind": "PublicIP",
+                        "resourceRef": {
+                            "name": f"{id_val}-k8gb-nrg-ip",
+                            "namespace": config["namespace"]
+                        }
                     },
                     "by": {
                         "apiVersion": "helm.m.crossplane.io/v1beta1",
                         "kind": "Release",
                         "resourceRef": {"name": f"{id_val}-k8gb"}
                     },
-                    "reason": "CoreDNS Public IP RoleAssignment must be released only after the k8gb Release (and its LB) is gone",
+                    "reason": "CoreDNS reserved Public IP must be released only after the k8gb Release (and its LB) is gone",
                     "replayDeletion": True
                 }
             }
-            resource.update(rsp.desired.resources["usage-k8gb-ip-role-release"], usage_ip_role)
+            resource.update(rsp.desired.resources["usage-k8gb-ip-release"], usage_ip)
+
+            # AKS deletes the node RG with the cluster, so the IP goes first.
+            _emit_aks_usage(
+                rsp, id_val, "usage-k8gb-ip-aks",
+                "network.azure.m.upbound.io/v1beta1", "PublicIP",
+                f"{id_val}-k8gb-nrg-ip",
+                "k8gb Public IP in the node resource group must be deleted before the AKS cluster",
+                config)
 
     if argocd_enabled:
         _emit_aks_usage(
